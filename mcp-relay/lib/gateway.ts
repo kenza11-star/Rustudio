@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { shouldPauseBatch } from "./control";
+import { shouldPauseBatch } from "./control.ts";
 
 type Obj = Record<string, unknown>;
 type RpcId = string | number;

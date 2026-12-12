@@ -33,7 +33,8 @@ export function validateProject(args:Record<string,unknown>, write:boolean):{pro
 }
 export class SchemaCache {
   private entries=new Map<string,{expires:number;value:Record<string,unknown>}>();
-  constructor(private ttl=60_000,private max=24){}
+  private ttl:number; private max:number;
+  constructor(ttl=60_000,max=24){this.ttl=ttl;this.max=max;}
   get(scope:string,now=Date.now()):Record<string,unknown>|undefined {
     const hit=this.entries.get(scope);if(!hit)return;
     if(hit.expires<=now){this.entries.delete(scope);return;}
