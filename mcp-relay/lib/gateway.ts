@@ -3,7 +3,7 @@ import { shouldPauseBatch } from "./control";
 
 type Obj = Record<string, unknown>;
 type RpcId = string | number;
-export const GATEWAY_VERSION = "1.3.0";
+export const GATEWAY_VERSION = "1.4.0";
 const FIND = "gateway_find_tools";
 const BATCH = "gateway_read_batch";
 const MEMORY_GET = "gateway_project_note_get";

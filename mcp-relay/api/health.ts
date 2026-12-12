@@ -13,6 +13,7 @@ export default async function handler(
   res: VercelResponse
 ): Promise<void> {
   setCorsHeaders(res);
+  res.setHeader("Cache-Control","no-store");
 
   if (req.method === "OPTIONS") {
     res.status(204).end();
@@ -51,6 +52,6 @@ export default async function handler(
     usageEnabled: process.env.RELAY_USAGE_ENABLED === "true",
     tursoConfigured: isUsingTurso(),
     upstashConfigured: isUsingUpstash(),
-    ...(health.error ? { error: health.error } : {}),
+    ...(health.error ? { error: "Storage probe failed; check deployment logs and database availability." } : {}),
   });
 }

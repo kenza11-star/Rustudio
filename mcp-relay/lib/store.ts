@@ -188,6 +188,7 @@ async function tursoExecute(
 
   const data = (await response.json()) as TursoPipelineResponse;
   const results = data.results ?? [];
+  if(results.length!==requests.length)throw new Error("Incomplete Turso response");
 
   for (const step of results) {
     if (step.type === "error") {
@@ -202,7 +203,8 @@ async function tursoExecute(
   }
 
   const targetStep = results[includeSchema ? 1 : 0];
-  return targetStep?.response?.result ?? {};
+  if(targetStep?.response?.type!=="execute"||!targetStep.response.result)throw new Error("Missing Turso execute result");
+  return targetStep.response.result;
 }
 
 async function upstashCommand<T = unknown>(

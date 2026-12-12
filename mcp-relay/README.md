@@ -96,3 +96,6 @@ Both features are on by default; optional RELAY_SMART_TOOLS=false disables the e
 
 ## Public workflow UI v8
 Responsive vertical mobile workflow, inspectable nodes, recent-activity animation and expanded allowlisted client detection. Brand SVGs from Lobe Icons (https://github.com/lobehub/lobe-icons, tree c71762f85b4eb965f369de91a1063cd5cebbd623). Marks remain property of their owners. Unknown metadata stays Unknown. No MCP transport, credentials or database schema changes.
+
+## 1.4.0 transport reliability
+Total request budget is 53 seconds including storage and retry (native edits never auto-replayed). HTML tunnel responses are rejected as transport failures; streaming honors backpressure and abort, diagnostic logs contain only phase/status/elapsed time and category. Turso response validation fails closed. GET 405 is normal native MCP negotiation and is excluded from new error counts; historical aggregates remain intact. Health check refreshes every 60 seconds while visible. No changes to routes, secrets, database schema, native catalog or V8 topology. Actual latency depends on the tunnel and Studio frame loop.

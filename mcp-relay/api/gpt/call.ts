@@ -1,5 +1,6 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { scheduleUsage } from "../../lib/telemetry";
+import { remainingBudget,isTunnelHtml,reportTransport,type Phase } from "../../lib/transport";
 import { readSseRpc, type JsonRpcResponse } from "../../lib/reliability";
 import {
   type TunnelRecord,
@@ -72,6 +73,7 @@ async function sendMcpJsonRpc(
     return { status: response.status, sessionId: nextSessionId, rpc: null };
   }
 
+  if(isTunnelHtml(contentType)){void response.body?.cancel().catch(()=>undefined);return {status:502,sessionId:nextSessionId,rpc:null};}
   if (contentType.includes("text/event-stream")) {
     const rpc = await readSseRpc(response, expectedId);
     return { status: response.status, sessionId: nextSessionId, rpc };
@@ -162,8 +164,8 @@ export default async function handler(
   try {
     record = await getTunnel(keyCheck.key);
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Relay storage error.";
-    res.status(500).json({ ok: false, error: message });
+    reportTransport("lookup",started,503,"storage");
+    res.status(503).json({ ok: false, error: "Relay storage temporarily unavailable." });
     return;
   }
 
@@ -190,7 +192,8 @@ export default async function handler(
     },
   };
 
-  const signal = AbortSignal.timeout(50_000);
+  const signal = AbortSignal.timeout(remainingBudget(started));
+  let phase:Phase="initialize";
   try {
     // Step 1: Initialize MCP session (with stale-cache retry if tunnel reconnected)
     let initResp: Awaited<ReturnType<typeof sendMcpJsonRpc>> | null = null;
@@ -241,6 +244,8 @@ export default async function handler(
       method: "notifications/initialized",
     }, undefined, signal).catch(() => undefined);
 
+    signal.throwIfAborted();
+    phase="tool";
     // Step 2: Execute requested MCP operation
     if (inferredAction === "list_tools") {
       const listResp = await sendMcpJsonRpc(
@@ -256,10 +261,10 @@ export default async function handler(
         2, signal
       );
 
-      if (listResp.rpc?.error) {
+      if (listResp.status>=400 || listResp.rpc?.error) {
         res.status(502).json({
           ok: false,
-          error: listResp.rpc.error.message ?? "MCP tools/list returned an error.",
+          error: listResp.rpc?.error?.message ?? "MCP tools/list returned an error.",
         });
         return;
       }
@@ -298,11 +303,11 @@ export default async function handler(
       2, signal
     );
 
-    if (callResp.rpc?.error) {
+    if (callResp.status>=400 || callResp.rpc?.error) {
       res.status(502).json({
         ok: false,
         toolName,
-        error: callResp.rpc.error.message ?? "MCP tools/call returned an error.",
+        error: callResp.rpc?.error?.message ?? "MCP tools/call returned an error.",
       });
       return;
     }
@@ -326,10 +331,11 @@ export default async function handler(
         : {}),
     });
   } catch (err) {
-    const detail = err instanceof Error ? err.message : "Upstream request failed.";
+    reportTransport(phase,started,503,signal.aborted?"timeout":"network");
+    if(res.destroyed||res.writableEnded)return;
     res.status(503).json({
       ok: false,
-      error: `Could not reach your Rustudio device (${detail}). Toggle MCP OFF and ON in Rustudio to reconnect.`,
+      error: signal.aborted?"MCP request exceeded the relay time budget. Inspect project before repeating edits.":"Could not reach RuStudio. Reconnect the tunnel and inspect project before repeating edits.",
     });
   } finally {
     scheduleUsage(req,res,keyCheck.key,started,inferredAction==="call_tool","ChatGPT");

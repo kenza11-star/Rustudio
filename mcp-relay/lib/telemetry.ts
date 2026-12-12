@@ -2,6 +2,7 @@ import { waitUntil } from "@vercel/functions";
 import type { VercelRequest,VercelResponse } from "@vercel/node";
 import { auxiliarySql } from "./auxiliary";
 import { publicMonitor } from "./public-monitor";
+import { transportHttpError } from "./transport";
 import { adminConfigured, classifyClient, digest, maskNetwork } from "./control";
 
 const SCHEMA="CREATE TABLE IF NOT EXISTS gateway_usage_daily (day TEXT NOT NULL, connection TEXT NOT NULL, session TEXT NOT NULL, client TEXT NOT NULL, network TEXT NOT NULL, requests INTEGER NOT NULL, tool_calls INTEGER NOT NULL, http_errors INTEGER NOT NULL, elapsed INTEGER NOT NULL, last_seen INTEGER NOT NULL, PRIMARY KEY(day,connection,session))";
@@ -13,7 +14,7 @@ export function scheduleUsage(req:VercelRequest,res:VercelResponse,key:string,st
   const connection=digest("connection",key).slice(0,20), session=digest("session",key,sid).slice(0,20);
   const client=classifyClient(clientName,req.headers["user-agent"]);
   const network=adminConfigured()?maskNetwork(req.headers["x-vercel-forwarded-for"]??req.headers["x-forwarded-for"]):"not collected";
-  const errors=Number(res.statusCode>=400||res.destroyed&&!res.writableEnded);
+  const errors=Number(transportHttpError(req.method,res.statusCode,res.destroyed&&!res.writableEnded));
   const pending=auxiliarySql(SCHEMA,[
     {sql:"INSERT INTO gateway_usage_daily VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(day,connection,session) DO UPDATE SET client=CASE WHEN excluded.client='Unknown' THEN client ELSE excluded.client END, network=excluded.network, requests=requests+1,tool_calls=tool_calls+excluded.tool_calls,http_errors=http_errors+excluded.http_errors,elapsed=elapsed+excluded.elapsed,last_seen=MAX(last_seen,excluded.last_seen)",args:[day,connection,session,client,network,1,Number(tool),errors,Math.max(0,now-started),now]},
     {sql:"DELETE FROM gateway_usage_daily WHERE day < ?",args:[new Date(now-29*86400000).toISOString().slice(0,10)]}

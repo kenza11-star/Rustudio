@@ -1,5 +1,6 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { canReplayRpc } from "../../lib/reliability";
+import { forwardBody,isExpectedTransportStatus,isTunnelHtml,remainingBudget,reportTransport,type Phase } from "../../lib/transport";
 import { appendGatewayTools, isGatewayTool, isNoteTool, isObject, parseRpc, runGatewayTool } from "../../lib/gateway";
 import { SchemaCache,digest } from "../../lib/control";
 import { projectNote } from "../../lib/project";
@@ -20,7 +21,7 @@ export const config = {
   },
 };
 
-const UPSTREAM_TIMEOUT_MS = 55_000;
+
 
 async function readRawBody(req: VercelRequest): Promise<Buffer | undefined> {
   if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") {
@@ -165,13 +166,13 @@ export default async function handler(
   try {
     record = await getTunnel(keyCheck.key);
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Relay store error.";
-    res.status(500).json({
+    reportTransport("lookup",started,503,"storage");
+    res.status(503).json({
       jsonrpc: "2.0",
       id: rpcId,
       error: {
         code: -32603,
-        message: `MCP relay storage error: ${message}`,
+        message: "MCP relay storage temporarily unavailable. Retry after checking relay health.",
       },
     });
     return;
@@ -191,9 +192,10 @@ export default async function handler(
   }
 
   const controller = new AbortController();
+  let phase:Phase="upstream";
   const persistent=isUsingTurso() && process.env.RELAY_PROJECT_MEMORY !== "false";
   const scope=(rec:TunnelRecord)=>{const sid=getHeaderValue(req.headers["mcp-session-id"]);return sid&&!req.headers.authorization?digest(keyCheck.key,rec.tunnelUrl,rec.token??"",sid):undefined;};
-  const timeoutHandle = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
+  const timeoutHandle = setTimeout(() => controller.abort(), remainingBudget(started));
   const onResClose = () => {
     if (!res.writableEnded) {
       controller.abort();
@@ -213,7 +215,9 @@ export default async function handler(
   };
 
   try {
+    controller.signal.throwIfAborted();
     if (smart && rpc?.method === "tools/call" && isGatewayTool(rpc.params.name)) {
+      phase="gateway";
       // Delegate each operation to the same authenticated native MCP session.
       // Never create a second session or bypass tool-group permissions.
       let sequence = 0;
@@ -230,6 +234,7 @@ export default async function handler(
           void response.body?.cancel().catch(() => undefined);
           throw new Error("Native MCP HTTP " + response.status + ". Reconnect if needed.");
         }
+        if(isTunnelHtml(response.headers.get("content-type"))){void response.body?.cancel().catch(()=>undefined);reportTransport("gateway",started,503,"html");throw new Error("Tunnel returned HTML instead of MCP JSON. Reconnect RuStudio.");}
         const value: unknown = await response.json();
         if (!isObject(value) || value.jsonrpc !== "2.0" || value.id !== id) throw new Error("Invalid native MCP response.");
         if (isObject(value.error)) throw new Error(typeof value.error.message === "string" ? value.error.message : "Native RPC error.");
@@ -273,6 +278,7 @@ export default async function handler(
     // If the cached tunnel URL returned 502/503/504 or failed to connect, bypass the warm
     // cache once and retry if Studio already registered a newer tunnel URL.
     if ((!upstream || isGatewayError(upstream.status)) && !controller.signal.aborted && canReplayRpc(req.method, rawBody)) {
+      phase="retry_lookup";
       invalidateCachedTunnel(keyCheck.key);
       const freshRecord = await getTunnel(keyCheck.key, { bypassCache: true }).catch(() => null);
       if (
@@ -284,6 +290,8 @@ export default async function handler(
         }
         record = freshRecord;
         firstErr = null;
+        phase="retry";
+        controller.signal.throwIfAborted();
         upstream = await callUpstream(record);
       }
     }
@@ -294,7 +302,8 @@ export default async function handler(
 
     // Never leak raw HTML 502/503/504 error pages from localtunnel to JSON-RPC MCP clients.
     const upstreamContentType = upstream.headers.get("content-type")?.toLowerCase() ?? "";
-    if (isGatewayError(upstream.status) && !upstreamContentType.includes("application/json")) {
+    if (isTunnelHtml(upstreamContentType) || (isGatewayError(upstream.status) && !upstreamContentType.includes("application/json"))) {
+      reportTransport(phase,started,503,isTunnelHtml(upstreamContentType)?"html":"http");
       if (upstream.body) {
         upstream.body.cancel().catch(() => undefined);
       }
@@ -303,12 +312,13 @@ export default async function handler(
         id: rpcId,
         error: {
           code: -32002,
-          message: `Rustudio tunnel returned HTTP ${upstream.status}. Keep Rustudio open and toggle MCP OFF/ON if it does not recover automatically.`,
+          message: `Rustudio tunnel did not return a usable MCP response (HTTP ${upstream.status}). Keep Rustudio open and toggle MCP OFF/ON if needed.`,
         },
       });
       return;
     }
 
+    if(upstream.status>=400&&!isExpectedTransportStatus(req.method,upstream.status))reportTransport(phase,started,upstream.status,"http");
     const contentType = upstream.headers.get("content-type");
     const sessionId = upstream.headers.get("mcp-session-id");
     const protocolVersion = upstream.headers.get("mcp-protocol-version");
@@ -363,31 +373,27 @@ export default async function handler(
       return;
     }
 
-    const reader = upstream.body.getReader();
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value && value.byteLength > 0) {
-        res.write(Buffer.from(value));
-      }
-    }
+    phase="stream";
+    await forwardBody(upstream.body,res,controller.signal);
     res.end();
   } catch (err) {
     if (res.destroyed || res.writableEnded) {
       return;
     }
-    const detail = err instanceof Error ? err.message : "Upstream tunnel unreachable.";
+    const timedOut=controller.signal.aborted;
+    reportTransport(phase,started,503,timedOut?"timeout":"network");
     if (!res.headersSent) {
       res.status(503).json({
         jsonrpc: "2.0",
         id: rpcId,
         error: {
           code: -32002,
-          message: `Could not reach your Rustudio device (${detail}). Toggle MCP OFF and ON in Rustudio to refresh the tunnel.`,
+          message: timedOut ? "MCP request exceeded the relay time budget. Inspect project state before retrying an edit." : "Could not reach your Rustudio device. Reconnect the tunnel; inspect project state before retrying an edit.",
         },
       });
     } else {
-      res.end();
+      // A partial JSON/SSE response must not masquerade as a successful complete response.
+      res.destroy();
     }
   } finally {
     clearTimeout(timeoutHandle);
