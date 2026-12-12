@@ -71,3 +71,10 @@ Based on [GoyDevv/Rustudio-Android](https://github.com/GoyDevv/Rustudio-Android/
 5. Verify tools/list, toggle MCP off/on, then reconnect the client with the same URL and verify tools/list again. MCP session IDs may change; an AI client may need to reconnect. No claim of offline execution.
 
 Run `npm run typecheck` and `npm test` (Node 22) before deployment. The policy tests cover persistent-storage selection and the tunnel host allowlist; live integration requires Turso and a running RuStudio device.
+
+## Reliability upgrade (1.1.0)
+
+- Direct MCP transport only retries GET and explicitly safe JSON-RPC requests (initialize, ping, tools/list) after a verified tunnel change. Arbitrary tool calls and session deletion are never automatically replayed; after an ambiguous failure, inspect the project before repeating a write.
+- GPT bridge stops reading SSE once the matching JSON-RPC response arrives, rejects mismatched IDs and bounds SSE buffering. Upstream calls share a 50-second timeout; storage requests have an 8-second timeout.
+- Build runs regression tests and typecheck. No changes to MCP routes, credentials, database schema, or Android app are required. Existing clients may need a fresh MCP session after tunnel rotation.
+- This is a relay reliability update, not offline Studio execution or a crash-recovery backup system.

@@ -1,4 +1,5 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
+import { readSseRpc, type JsonRpcResponse } from "../../lib/reliability";
 import {
   type TunnelRecord,
   getTunnel,
@@ -12,13 +13,6 @@ interface GptCallBody {
   action?: unknown;
   toolName?: unknown;
   arguments?: unknown;
-}
-
-interface JsonRpcResponse {
-  jsonrpc?: string;
-  id?: string | number | null;
-  result?: Record<string, unknown>;
-  error?: { code?: number; message?: string; data?: unknown };
 }
 
 function parseBody(req: VercelRequest): GptCallBody {
@@ -36,46 +30,13 @@ function parseBody(req: VercelRequest): GptCallBody {
   return {};
 }
 
-function parseSseJsonRpc(sseText: string, expectedId: number): JsonRpcResponse | null {
-  const lines = sseText.split(/\r?\n/);
-  let dataBuffer: string[] = [];
-  let lastParsed: JsonRpcResponse | null = null;
-
-  const flushEvent = (): JsonRpcResponse | null => {
-    if (dataBuffer.length === 0) return null;
-    const payload = dataBuffer.join("\n").trim();
-    dataBuffer = [];
-    if (!payload) return null;
-    try {
-      const parsed = JSON.parse(payload) as JsonRpcResponse;
-      lastParsed = parsed;
-      if (parsed.id === expectedId) {
-        return parsed;
-      }
-    } catch {
-      // Ignore non-JSON SSE comments or keep-alive frames
-    }
-    return null;
-  };
-
-  for (const line of lines) {
-    if (line.startsWith("data:")) {
-      dataBuffer.push(line.slice(5).trimStart());
-    } else if (line.trim() === "") {
-      const match = flushEvent();
-      if (match) return match;
-    }
-  }
-
-  return flushEvent() ?? lastParsed;
-}
-
 async function sendMcpJsonRpc(
   tunnelUrl: string,
   token: string | undefined,
   sessionId: string | undefined,
   payload: Record<string, unknown>,
-  expectedId?: number
+  expectedId: number | undefined,
+  signal: AbortSignal
 ): Promise<{
   status: number;
   sessionId?: string;
@@ -100,28 +61,29 @@ async function sendMcpJsonRpc(
     headers,
     body: JSON.stringify(payload),
     redirect: "error",
+    signal,
   });
 
   const nextSessionId = response.headers.get("mcp-session-id") ?? sessionId;
   const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
+  if (expectedId === undefined) {
+    void response.body?.cancel().catch(() => undefined);
+    return { status: response.status, sessionId: nextSessionId, rpc: null };
+  }
+
+  if (contentType.includes("text/event-stream")) {
+    const rpc = await readSseRpc(response, expectedId);
+    return { status: response.status, sessionId: nextSessionId, rpc };
+  }
   const text = await response.text();
 
   if (!text.trim()) {
     return { status: response.status, sessionId: nextSessionId, rpc: null };
   }
 
-  if (contentType.includes("text/event-stream")) {
-    const rpc = parseSseJsonRpc(text, expectedId ?? 0);
-    return {
-      status: response.status,
-      sessionId: nextSessionId,
-      rpc,
-      rawText: rpc ? undefined : text.slice(0, 500),
-    };
-  }
-
   try {
-    const rpc = JSON.parse(text) as JsonRpcResponse;
+    const parsed = JSON.parse(text) as JsonRpcResponse | null;
+    const rpc = parsed?.jsonrpc === "2.0" && parsed.id === expectedId ? parsed : null;
     return { status: response.status, sessionId: nextSessionId, rpc };
   } catch {
     return {
@@ -226,21 +188,22 @@ export default async function handler(
     },
   };
 
+  const signal = AbortSignal.timeout(50_000);
   try {
     // Step 1: Initialize MCP session (with stale-cache retry if tunnel reconnected)
     let initResp: Awaited<ReturnType<typeof sendMcpJsonRpc>> | null = null;
     let firstErr: unknown = null;
     try {
-      initResp = await sendMcpJsonRpc(record.tunnelUrl, record.token, undefined, initPayload, 1);
+      initResp = await sendMcpJsonRpc(record.tunnelUrl, record.token, undefined, initPayload, 1, signal);
     } catch (err) {
       firstErr = err;
     }
 
     if (
-      !initResp ||
+      !signal.aborted && (!initResp ||
       initResp.status === 502 ||
       initResp.status === 503 ||
-      initResp.status === 504
+      initResp.status === 504)
     ) {
       invalidateCachedTunnel(keyCheck.key);
       const freshRecord = await getTunnel(keyCheck.key, { bypassCache: true }).catch(() => null);
@@ -250,7 +213,7 @@ export default async function handler(
       ) {
         record = freshRecord;
         firstErr = null;
-        initResp = await sendMcpJsonRpc(record.tunnelUrl, record.token, undefined, initPayload, 1);
+        initResp = await sendMcpJsonRpc(record.tunnelUrl, record.token, undefined, initPayload, 1, signal);
       }
     }
 
@@ -258,7 +221,7 @@ export default async function handler(
       throw firstErr instanceof Error ? firstErr : new Error("Upstream request failed.");
     }
 
-    if (initResp.status >= 400 && !initResp.rpc?.result) {
+    if (initResp.status >= 400 || initResp.rpc?.error || !initResp.rpc?.result) {
       res.status(502).json({
         ok: false,
         error:
@@ -274,7 +237,7 @@ export default async function handler(
     await sendMcpJsonRpc(record.tunnelUrl, record.token, sessionId, {
       jsonrpc: "2.0",
       method: "notifications/initialized",
-    }).catch(() => undefined);
+    }, undefined, signal).catch(() => undefined);
 
     // Step 2: Execute requested MCP operation
     if (inferredAction === "list_tools") {
@@ -288,7 +251,7 @@ export default async function handler(
           method: "tools/list",
           params: {},
         },
-        2
+        2, signal
       );
 
       if (listResp.rpc?.error) {
@@ -330,7 +293,7 @@ export default async function handler(
           arguments: toolArgs,
         },
       },
-      2
+      2, signal
     );
 
     if (callResp.rpc?.error) {

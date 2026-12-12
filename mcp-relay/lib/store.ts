@@ -171,6 +171,7 @@ async function tursoExecute(
 
   const response = await fetch(cfg.url, {
     method: "POST",
+    signal: AbortSignal.timeout(8_000),
     headers: {
       Authorization: `Bearer ${cfg.token}`,
       "Content-Type": "application/json",
@@ -214,6 +215,7 @@ async function upstashCommand<T = unknown>(
 
   const response = await fetch(cfg.url, {
     method: "POST",
+    signal: AbortSignal.timeout(8_000),
     headers: {
       Authorization: `Bearer ${cfg.token}`,
       "Content-Type": "application/json",

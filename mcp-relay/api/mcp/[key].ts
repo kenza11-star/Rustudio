@@ -1,4 +1,5 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
+import { canReplayRpc } from "../../lib/reliability";
 import {
   type TunnelRecord,
   getTunnel,
@@ -211,7 +212,7 @@ export default async function handler(
 
     // If the cached tunnel URL returned 502/503/504 or failed to connect, bypass the warm
     // cache once and retry if Studio already registered a newer tunnel URL.
-    if ((!upstream || isGatewayError(upstream.status)) && !controller.signal.aborted) {
+    if ((!upstream || isGatewayError(upstream.status)) && !controller.signal.aborted && canReplayRpc(req.method, rawBody)) {
       invalidateCachedTunnel(keyCheck.key);
       const freshRecord = await getTunnel(keyCheck.key, { bypassCache: true }).catch(() => null);
       if (
@@ -298,7 +299,7 @@ export default async function handler(
     }
     res.end();
   } catch (err) {
-    if (controller.signal.aborted && res.writableEnded) {
+    if (res.destroyed || res.writableEnded) {
       return;
     }
     const detail = err instanceof Error ? err.message : "Upstream tunnel unreachable.";
