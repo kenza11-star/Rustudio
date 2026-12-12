@@ -14,17 +14,7 @@ export function maskNetwork(value:unknown):string {
   if(isIP(ip)===6)return "IPv6 (masked)";
   return "unknown";
 }
-export function classifyClient(name:unknown, agent:unknown):string {
-  const s=[name,agent].filter(x=>typeof x==="string").join(" ").toLowerCase().slice(0,512);
-  if(/claude|anthropic/.test(s))return "Claude";
-  if(/chatgpt|openai|codex/.test(s))return /codex/.test(s)?"Codex":"ChatGPT / OpenAI";
-  if(/antigravity|antigrafity/.test(s))return "Antigravity";
-  if(/gemini|google/.test(s))return "Gemini / Google";
-  if(/cursor/.test(s))return "Cursor";
-  if(/windsurf/.test(s))return "Windsurf";
-  if(/mcp-inspector/.test(s))return "MCP Inspector";
-  return "Unknown";
-}
+export { detectClient as classifyClient } from "./client-registry";
 export function validateProject(args:Record<string,unknown>, write:boolean):{project:string;slot:string;note:string} {
   const {projectId,kind,note}=args;
   if(typeof projectId!=="string"||!/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/.test(projectId))throw Error("projectId must be a stable identifier, 1–96 characters (letters, digits, . _ : -).");

@@ -1,5 +1,6 @@
 // Public projection: fixed provider categories and aggregate counts only.
-const allowed=new Set(["Claude","ChatGPT / OpenAI","Codex","Gemini / Google","Antigravity","Cursor","Windsurf","MCP Inspector","Unknown"]);
+import { CLIENT_CATEGORIES } from "./client-registry";
+const allowed=new Set<string>(CLIENT_CATEGORIES);
 const n=(v:unknown):number=>{const x=Number(v);return Number.isFinite(x)&&x>=0?Math.floor(x):0;};
 export function publicMonitor(totals:string[],providers:string[][],days:string[][],active:string[]):Record<string,unknown>{
  const map=new Map<string,{client:string;requests:number;toolCalls:number;httpErrors:number;active:number}>();

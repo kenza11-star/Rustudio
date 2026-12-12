@@ -1,0 +1,6 @@
+export function workflowLayout(active,providerCount,compact=false){
+ const shown=Math.min(Math.max(0,Math.floor(active)),20),slots=shown+(active>shown?1:0);
+ if(compact){const width=360,rows=Math.ceil(providerCount/3),userRows=Math.ceil(slots/3),routerY=38+Math.max(1,userRows)*65+28,providerY=routerY+100,mcpY=providerY+rows*77+32,studioY=mcpY+88;return {compact,width,height:studioY+85,shown,slots,users:Array.from({length:slots},(_,i)=>({x:12+i%3*116,y:38+Math.floor(i/3)*65,w:104,h:44})),router:{x:70,y:routerY,w:220,h:62},providers:Array.from({length:providerCount},(_,i)=>({x:12+i%3*116,y:providerY+Math.floor(i/3)*77,w:104,h:64})),mcp:{x:98,y:mcpY,w:164,h:56},studio:{x:98,y:studioY,w:164,h:56}};}
+ const width=1120,mid=Math.max(105,slots*58/2+35),cols=Math.min(8,Math.max(1,providerCount)),rows=Math.ceil(providerCount/cols),py=Math.max(mid+110,slots*58+40),start=(width-cols*126+12)/2;
+ return {compact,width,height:Math.max(360,py+rows*86+20),shown,slots,users:Array.from({length:slots},(_,i)=>({x:30,y:mid-(slots-1)*58/2+i*58-22,w:178,h:44})),router:{x:318,y:mid-35,w:242,h:70},mcp:{x:655,y:mid-31,w:154,h:62},studio:{x:900,y:mid-31,w:184,h:62},providers:Array.from({length:providerCount},(_,i)=>({x:start+i%cols*126,y:py+Math.floor(i/cols)*86,w:114,h:70}))};
+}
