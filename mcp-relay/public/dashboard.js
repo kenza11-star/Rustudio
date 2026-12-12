@@ -1,5 +1,5 @@
-import {renderTopology} from "./topology.js?v=5";
-import {normalizeUsage,dailySeries,groupClients,filterRows} from "./dashboard-data.mjs?v=5";
+import {renderTopology} from "./topology.js?v=6";
+import {normalizeUsage,dailySeries,groupClients,filterRows} from "./dashboard-data.mjs?v=6";
 const $=id=>document.getElementById(id);
 const el=(tag,text,cls)=>{const x=document.createElement(tag);if(text!==undefined)x.textContent=String(text);if(cls)x.className=cls;return x};
 const fmt=n=>new Intl.NumberFormat("id-ID",{maximumFractionDigits:0}).format(n);
@@ -43,8 +43,8 @@ function lock(){renderTopology([],true);if(inflight)inflight.abort();inflight=nu
 async function load(){
  if(!token||inflight)return;const ctrl=new AbortController();inflight=ctrl;const initial=!usage,feedback=$(initial?"status":"load-status");feedback.textContent="Memuat statistik…";$("unlock").disabled=true;$("refresh").disabled=true;
  try{const {r,d}=await requestJson("/api/usage",{headers:{Authorization:"Bearer "+token},cache:"no-store",credentials:"omit",signal:ctrl.signal},15000);if(!r.ok)throw Error(typeof d.error==="string"?d.error:"Gagal memuat statistik.");if(inflight!==ctrl)return;usage=normalizeUsage(d);render(usage);$("auth-panel").hidden=true;$("stats").hidden=false;$("updated").textContent="Diperbarui "+time(Date.now());feedback.textContent="";}
- catch(err){if(inflight!==ctrl)return;if(initial)token="";feedback.textContent=err.name==="TimeoutError"?"Permintaan timeout. Coba lagi.":err.message||"Gagal memuat statistik.";}
+ catch(err){if(inflight!==ctrl)return;if(initial)token="";if(!initial&&/unauthorized|token tidak valid/i.test(err.message||"")){lock();$("status").textContent="Sesi tidak valid. Buka kembali dengan token admin.";return;}feedback.textContent=err.name==="TimeoutError"?"Permintaan timeout. Coba lagi.":err.message||"Gagal memuat statistik.";}
  finally{if(inflight===ctrl){inflight=null;$("unlock").disabled=false;$("refresh").disabled=false;}}
 }
-if($("auth")){$("auth").addEventListener("submit",e=>{e.preventDefault();if(inflight)return;token=$("token").value.trim();$("token").value="";load();});$("search").addEventListener("input",renderTable);$("refresh").addEventListener("click",load);$("lock").addEventListener("click",lock);window.addEventListener("pagehide",lock);}
+if($("auth")){$("auth").addEventListener("submit",e=>{e.preventDefault();if(inflight)return;token=$("token").value.trim();$("token").value="";load();});$("search").addEventListener("input",renderTable);$("refresh").addEventListener("click",load);$("lock").addEventListener("click",lock);window.addEventListener("pagehide",lock);setInterval(()=>{if(token&&usage&&!document.hidden&&!inflight)load();},60000);}
 checkHealth();

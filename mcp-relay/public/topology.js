@@ -1,4 +1,4 @@
-import {topology,layoutGraph} from "./topology-data.mjs?v=5";
+import {topology,layoutGraph} from "./topology-data.mjs?v=6";
 const NS="http://www.w3.org/2000/svg";
 const make=(tag,attrs={},content)=>{const n=document.createElementNS(NS,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));if(content!==undefined)n.textContent=content;return n;};
 const $=id=>document.getElementById(id);
@@ -32,7 +32,7 @@ const recent=t=>Date.now()-t<=5*60000&&t>0;
 export function renderTopology(rows,locked=false){
  const host=$("topology-canvas");if(!host)return;
  graph=topology(locked?[]:rows);view=layoutGraph(graph);
- const previous=svg;host.replaceChildren();svg=make("svg",{class:"flow-svg","aria-label":"Peta koneksi MCP, gateway ke client AI ke koneksi pseudonim",role:"group"});const defs=make("defs");const marker=make("marker",{id:"flow-arrow",viewBox:"0 0 10 10",refX:9,refY:5,markerWidth:5,markerHeight:5,orient:"auto-start-reverse"});marker.append(make("path",{d:"M0 0 10 5 0 10Z",fill:"#929292"}));defs.append(marker);svg.append(defs);world=make("g");svg.append(world);host.append(svg);
+ const preserve=!locked&&graph.clients.length>0&&svg&&svg.dataset.unlocked==="true";host.replaceChildren();svg=make("svg",{class:"flow-svg","aria-label":"Peta koneksi MCP, gateway ke client AI ke koneksi pseudonim",role:"group"});svg.dataset.unlocked=String(!locked);const defs=make("defs");const marker=make("marker",{id:"flow-arrow",viewBox:"0 0 10 10",refX:9,refY:5,markerWidth:5,markerHeight:5,orient:"auto-start-reverse"});marker.append(make("path",{d:"M0 0 10 5 0 10Z",fill:"#929292"}));defs.append(marker);svg.append(defs);world=make("g");svg.append(world);host.append(svg);
  const cm=new Map(view.clients.map(x=>[x.name,x])),um=new Map(view.connections.map(x=>[x.id,x]));
  for(const c of view.clients)edge(view.root.x+34,view.root.y,c.x-34,c.y,recent(c.lastSeen),c.name+": "+c.requests+" request");
  for(const l of graph.links){const c=cm.get(l.client),u=um.get(l.connection);edge(c.x+34,c.y,u.x-34,u.y,recent(l.lastSeen),l.requests+" request");}
@@ -45,6 +45,6 @@ export function renderTopology(rows,locked=false){
  svg.addEventListener("wheel",e=>{e.preventDefault();const r=svg.getBoundingClientRect();zoom(e.deltaY<0?1.12:1/1.12,e.clientX-r.left,e.clientY-r.top);},{passive:false});
  svg.addEventListener("pointerdown",e=>{if(e.target.closest(".flow-node"))return;drag={id:e.pointerId,x:e.clientX,y:e.clientY,tx,ty};svg.setPointerCapture(e.pointerId);svg.classList.add("dragging");});
  svg.addEventListener("pointermove",e=>{if(drag?.id!==e.pointerId)return;tx=drag.tx+e.clientX-drag.x;ty=drag.ty+e.clientY-drag.y;transform();});
- const end=e=>{if(drag?.id===e.pointerId){drag=null;svg.classList.remove("dragging");}};svg.addEventListener("pointerup",end);svg.addEventListener("pointercancel",end);fit();
+ const end=e=>{if(drag?.id===e.pointerId){drag=null;svg.classList.remove("dragging");}};svg.addEventListener("pointerup",end);svg.addEventListener("pointercancel",end);if(preserve)transform();else fit();
 }
 if($("topology-canvas")){$("topology-in").addEventListener("click",()=>zoom(1.2));$("topology-out").addEventListener("click",()=>zoom(1/1.2));$("topology-fit").addEventListener("click",fit);window.addEventListener("resize",fit);renderTopology([],true);}
