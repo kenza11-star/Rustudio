@@ -1,0 +1,7 @@
+import {test} from "node:test";import assert from "node:assert/strict";import {normalizeUsage,dailySeries,groupClients,filterRows} from "../public/dashboard-data.mjs";
+const row={connection:"ab12",session:"cd34",client:"Claude",network:"masked",requests:3,toolCalls:1,httpErrors:0,lastSeen:100};
+const valid={requests:3,toolCalls:1,httpErrors:0,connections:1,sessions:1,avgMs:20,rows:[row],days:[{day:"2026-12-12",requests:3,toolCalls:1}]};
+test("dashboard rejects invalid payload instead of displaying fabricated zero metrics",()=>{assert.equal(normalizeUsage(valid),valid);assert.throws(()=>normalizeUsage({...valid,requests:undefined}));assert.throws(()=>normalizeUsage({...valid,rows:[{...row,requests:-1}]}));});
+test("daily chart aligns UTC dates and fills days without records",()=>{const days=dailySeries(valid.days,new Date("2026-12-12T02:00:00Z"));assert.equal(days.length,30);assert.equal(days[29].day,"2026-12-12");assert.equal(days[29].requests,3);assert.equal(days[0].requests,0);assert.equal(days[0].day,"2026-11-13");});
+test("client distribution uses actual recorded request counts",()=>{assert.deepEqual(groupClients([row,{...row,requests:2},{...row,client:"Unknown",requests:1}]),[{client:"Claude",requests:5},{client:"Unknown",requests:1}]);});
+test("activity filter searches visible connection and client metadata",()=>{assert.deepEqual(filterRows([row]," CLAUDE "),[row]);assert.deepEqual(filterRows([row],"cd34"),[row]);assert.deepEqual(filterRows([row],"missing"),[]);});
