@@ -4,7 +4,7 @@ import {SKILL_TOOL,skillTool,runSkill} from "./skills";
 
 type Obj = Record<string, unknown>;
 type RpcId = string | number;
-export const GATEWAY_VERSION = "1.5.0";
+export const GATEWAY_VERSION = "1.6.0";
 const FIND = "gateway_find_tools";
 const BATCH = "gateway_read_batch";
 const MEMORY_GET = "gateway_project_note_get";
