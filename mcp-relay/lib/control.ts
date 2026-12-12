@@ -18,6 +18,7 @@ export function classifyClient(name:unknown, agent:unknown):string {
   const s=[name,agent].filter(x=>typeof x==="string").join(" ").toLowerCase().slice(0,512);
   if(/claude|anthropic/.test(s))return "Claude";
   if(/chatgpt|openai|codex/.test(s))return /codex/.test(s)?"Codex":"ChatGPT / OpenAI";
+  if(/antigravity|antigrafity/.test(s))return "Antigravity";
   if(/gemini|google/.test(s))return "Gemini / Google";
   if(/cursor/.test(s))return "Cursor";
   if(/windsurf/.test(s))return "Windsurf";

@@ -1,4 +1,5 @@
-import {normalizeUsage,dailySeries,groupClients,filterRows} from "./dashboard-data.mjs?v=4";
+import {renderTopology} from "./topology.js?v=5";
+import {normalizeUsage,dailySeries,groupClients,filterRows} from "./dashboard-data.mjs?v=5";
 const $=id=>document.getElementById(id);
 const el=(tag,text,cls)=>{const x=document.createElement(tag);if(text!==undefined)x.textContent=String(text);if(cls)x.className=cls;return x};
 const fmt=n=>new Intl.NumberFormat("id-ID",{maximumFractionDigits:0}).format(n);
@@ -26,6 +27,7 @@ function renderTable(){
  if(!list.length){const tr=el("tr"),td=el("td",usage.rows.length?"Tidak ada hasil pencarian.":"Belum ada aktivitas tercatat.","empty");td.colSpan=7;tr.append(td);rows.append(tr)}
 }
 function render(d){
+ renderTopology(d.rows);
  const metrics=$("metrics");metrics.replaceChildren();
  for(const [label,n,unit] of [["Request",d.requests],["Tool call",d.toolCalls],["HTTP error",d.httpErrors],["Koneksi unik",d.connections],["Sesi",d.sessions],["Rata-rata latensi",d.avgMs,"ms"]]){const box=el("div",undefined,"metric"),strong=el("strong",fmt(n));if(unit)strong.append(el("span",unit,"unit"));box.append(el("small",label),strong);metrics.append(box)}
  const days=dailySeries(d.days),chart=$("chart");chart.replaceChildren();const max=Math.max(1,...days.map(x=>x.requests));
@@ -37,7 +39,7 @@ function render(d){
  if(!grouped.length)clients.append(el("p","Belum ada client tercatat."));
  renderTable();
 }
-function lock(){if(inflight)inflight.abort();inflight=null;token="";usage=null;$("stats").hidden=true;$("auth-panel").hidden=false;$("token").value="";$("search").value="";for(const id of ["metrics","chart","chart-labels","clients","rows"])$(id).replaceChildren();$("chart-detail").textContent="";$("row-count").textContent="—";$("updated").textContent="";$("status").textContent="";$("load-status").textContent="";$("unlock").disabled=false;$("refresh").disabled=false;$("token").focus();}
+function lock(){renderTopology([],true);if(inflight)inflight.abort();inflight=null;token="";usage=null;$("stats").hidden=true;$("auth-panel").hidden=false;$("token").value="";$("search").value="";for(const id of ["metrics","chart","chart-labels","clients","rows"])$(id).replaceChildren();$("chart-detail").textContent="";$("row-count").textContent="—";$("updated").textContent="";$("status").textContent="";$("load-status").textContent="";$("unlock").disabled=false;$("refresh").disabled=false;$("token").focus();}
 async function load(){
  if(!token||inflight)return;const ctrl=new AbortController();inflight=ctrl;const initial=!usage,feedback=$(initial?"status":"load-status");feedback.textContent="Memuat statistik…";$("unlock").disabled=true;$("refresh").disabled=true;
  try{const {r,d}=await requestJson("/api/usage",{headers:{Authorization:"Bearer "+token},cache:"no-store",credentials:"omit",signal:ctrl.signal},15000);if(!r.ok)throw Error(typeof d.error==="string"?d.error:"Gagal memuat statistik.");if(inflight!==ctrl)return;usage=normalizeUsage(d);render(usage);$("auth-panel").hidden=true;$("stats").hidden=false;$("updated").textContent="Diperbarui "+time(Date.now());feedback.textContent="";}

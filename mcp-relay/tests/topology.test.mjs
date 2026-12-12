@@ -1,0 +1,5 @@
+import {test} from "node:test";import assert from "node:assert/strict";import {topology,layoutGraph} from "../public/topology-data.mjs";
+const row=(connection,client,session,requests,lastSeen=1)=>({connection,client,session,requests,lastSeen});
+test("real connections branch by AI and merge duplicate sessions",()=>{const g=topology([row("a","Claude","s1",3),row("a","Claude","s1",2),row("b","Claude","s2",1),row("a","ChatGPT / OpenAI","s3",4)]);assert.equal(g.clients.length,2);assert.equal(g.connections.length,2);assert.equal(g.links.length,3);assert.equal(g.connections.find(x=>x.id==="a").sessions,2);assert.equal(g.links.find(x=>x.client==="Claude"&&x.connection==="a").requests,5);});
+test("no invented nodes for empty telemetry",()=>{assert.deepEqual(topology([]),{clients:[],connections:[],links:[]});});
+test("layout grows when new connections arrive",()=>{const g=topology(Array.from({length:12},(_,i)=>row("u"+i,"Claude","s"+i,1)));const l=layoutGraph(g);assert.equal(l.connections.length,12);assert.ok(l.height>1000);assert.ok(l.connections.every((n,i)=>!i||n.y-l.connections[i-1].y>=118));});
