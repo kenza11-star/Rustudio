@@ -6,12 +6,13 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "npm test && tsc --noEmit",
-    "test": "node --experimental-strip-types --test tests/*.test.mjs"
+    "test": "tsx --test tests/*.test.mjs"
   },
   "devDependencies": {
     "@types/node": "^20.11.0",
     "@vercel/node": "^3.2.0",
-    "typescript": "^5.4.5"
+    "typescript": "^5.4.5",
+    "tsx": "^4.20.6"
   },
   "engines": {
     "node": "22.x"
