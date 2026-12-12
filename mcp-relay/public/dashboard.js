@@ -1,5 +1,5 @@
-import {renderTopology} from "./topology.js?v=6";
-import {normalizeUsage,dailySeries,groupClients,filterRows} from "./dashboard-data.mjs?v=6";
+import {renderWorkflow} from "./workflow.js?v=7";
+import {dailySeries} from "./dashboard-data.mjs?v=6";
 const $=id=>document.getElementById(id);
 const el=(tag,text,cls)=>{const x=document.createElement(tag);if(text!==undefined)x.textContent=String(text);if(cls)x.className=cls;return x};
 const fmt=n=>new Intl.NumberFormat("id-ID",{maximumFractionDigits:0}).format(n);
@@ -19,32 +19,26 @@ async function checkHealth(){
 if($("health-refresh"))$("health-refresh").addEventListener("click",checkHealth);
 for(const b of document.querySelectorAll("[data-copy]"))b.addEventListener("click",async()=>{const value=location.origin+(b.dataset.copy==="native"?"/api/mcp/<your-connect-code>":"/api/gpt/openapi.json");try{await navigator.clipboard.writeText(value);$("copy-status").textContent=b.dataset.copy==="native"?"Format URL tersalin. Ganti placeholder dengan Connect Code milikmu.":"URL OpenAPI tersalin.";}catch{$("copy-status").textContent="Clipboard tidak tersedia. Salin URL secara manual.";}});
 
-let token="",usage=null,inflight=null;
-const labels=["Koneksi / sesi","Client","Jaringan (mask)","Request","Tool call","HTTP error","Terakhir aktif"];
-function renderTable(){
- if(!usage)return;const list=filterRows(usage.rows,$("search").value);const rows=$("rows");rows.replaceChildren();$("row-count").textContent=fmt(list.length)+" dari "+fmt(usage.rows.length)+" kelompok sesi terbaru";
- for(const x of list){const tr=el("tr");[x.connection.slice(0,10)+" / "+x.session.slice(0,8),x.client,x.network,fmt(x.requests),fmt(x.toolCalls),fmt(x.httpErrors),time(x.lastSeen)].forEach((v,i)=>{const td=el("td",v);td.dataset.label=labels[i];tr.append(td)});rows.append(tr);}
- if(!list.length){const tr=el("tr"),td=el("td",usage.rows.length?"Tidak ada hasil pencarian.":"Belum ada aktivitas tercatat.","empty");td.colSpan=7;tr.append(td);rows.append(tr)}
-}
+
+let usage=null,busy=false;
+const count=v=>typeof v==="number"&&Number.isFinite(v)&&v>=0;
+function valid(d){return d&&["requests","toolCalls","httpErrors","connections","sessions","avgMs","activeSessions"].every(k=>count(d[k]))&&Array.isArray(d.providers)&&d.providers.every(p=>typeof p.client==="string"&&["requests","toolCalls","httpErrors","active"].every(k=>count(p[k])))&&Array.isArray(d.days)&&d.days.every(p=>typeof p.day==="string"&&count(p.requests)&&count(p.toolCalls));}
+function renderTable(){if(!usage)return;const q=$("search").value.trim().toLowerCase(),list=usage.providers.filter(x=>x.client.toLowerCase().includes(q));$("row-count").textContent=list.length+" kategori client";const rows=$("rows");rows.replaceChildren();for(const p of list){const tr=el("tr");for(const v of [p.client,fmt(p.active),fmt(p.requests),fmt(p.toolCalls),fmt(p.httpErrors)])tr.append(el("td",v));rows.append(tr);}if(!list.length){const tr=el("tr"),td=el("td","Belum ada aktivitas yang cocok.","empty");td.colSpan=5;tr.append(td);rows.append(tr);}}
 function render(d){
- renderTopology(d.rows);
+ renderWorkflow(d);
  const metrics=$("metrics");metrics.replaceChildren();
- for(const [label,n,unit] of [["Request",d.requests],["Tool call",d.toolCalls],["HTTP error",d.httpErrors],["Koneksi unik",d.connections],["Sesi",d.sessions],["Rata-rata latensi",d.avgMs,"ms"]]){const box=el("div",undefined,"metric"),strong=el("strong",fmt(n));if(unit)strong.append(el("span",unit,"unit"));box.append(el("small",label),strong);metrics.append(box)}
+ for(const [label,n,unit] of [["Request",d.requests],["Tool call",d.toolCalls],["HTTP error",d.httpErrors],["Koneksi relay",d.connections],["Sesi tercatat",d.sessions],["Rata-rata latensi",d.avgMs,"ms"]]){const box=el("div",undefined,"metric"),strong=el("strong",fmt(n));if(unit)strong.append(el("span",unit,"unit"));box.append(el("small",label),strong);metrics.append(box);}
  const days=dailySeries(d.days),chart=$("chart");chart.replaceChildren();const max=Math.max(1,...days.map(x=>x.requests));
- for(const x of days){const button=el("button");button.type="button";const desc=x.day+": "+fmt(x.requests)+" request · "+fmt(x.toolCalls)+" tool call";button.title=desc;button.setAttribute("aria-label",desc);button.setAttribute("aria-pressed","false");const bar=el("span",undefined,"bar");bar.style.height=Math.min(100,x.requests/max*100)+"%";button.append(bar);button.addEventListener("click",()=>{for(const b of chart.children)b.setAttribute("aria-pressed","false");button.setAttribute("aria-pressed","true");$("chart-detail").textContent=desc;});chart.append(button)}
- const dates=$("chart-labels");dates.replaceChildren(...[days[0],days[14],days[29]].map(x=>el("span",x.day.slice(5))));
- $("chart-detail").textContent=d.days.length?"Pilih batang untuk melihat detail. Hari tanpa catatan ditampilkan sebagai nol.":"Belum ada aktivitas tercatat dalam periode ini.";
- const clients=$("clients");clients.replaceChildren();const grouped=groupClients(d.rows),total=grouped.reduce((n,x)=>n+x.requests,0);
- for(const x of grouped){const line=el("div",undefined,"client-line"),track=el("div",undefined,"client-track"),fill=el("span",undefined,"client-fill");fill.style.width=(total?100*x.requests/total:0)+"%";track.append(fill);line.append(el("span",x.client),el("strong",fmt(x.requests)),track);clients.append(line)}
- if(!grouped.length)clients.append(el("p","Belum ada client tercatat."));
- renderTable();
+ for(const x of days){const b=el("button");b.type="button";const desc=x.day+": "+fmt(x.requests)+" request · "+fmt(x.toolCalls)+" tool call";b.title=desc;b.setAttribute("aria-label",desc);const bar=el("span",undefined,"bar");bar.style.height=(x.requests/max*100)+"%";b.append(bar);b.onclick=()=>{$("chart-detail").textContent=desc;};chart.append(b);}
+ $("chart-labels").replaceChildren(...[days[0],days[14],days[29]].map(x=>el("span",x.day.slice(5))));
+ $("chart-detail").textContent=d.days.length?"Pilih batang untuk melihat detail.":"Belum ada aktivitas tercatat.";
+ const clients=$("clients");clients.replaceChildren();const total=d.providers.reduce((n,x)=>n+x.requests,0);
+ for(const x of d.providers){const line=el("div",undefined,"client-line"),track=el("div",undefined,"client-track"),fill=el("span",undefined,"client-fill");fill.style.width=(total?100*x.requests/total:0)+"%";track.append(fill);line.append(el("span",x.client),el("strong",fmt(x.requests)),track);clients.append(line);}if(!d.providers.length)clients.append(el("p","Belum ada client tercatat."));renderTable();
 }
-function lock(){renderTopology([],true);if(inflight)inflight.abort();inflight=null;token="";usage=null;$("stats").hidden=true;$("auth-panel").hidden=false;$("token").value="";$("search").value="";for(const id of ["metrics","chart","chart-labels","clients","rows"])$(id).replaceChildren();$("chart-detail").textContent="";$("row-count").textContent="—";$("updated").textContent="";$("status").textContent="";$("load-status").textContent="";$("unlock").disabled=false;$("refresh").disabled=false;$("token").focus();}
-async function load(){
- if(!token||inflight)return;const ctrl=new AbortController();inflight=ctrl;const initial=!usage,feedback=$(initial?"status":"load-status");feedback.textContent="Memuat statistik…";$("unlock").disabled=true;$("refresh").disabled=true;
- try{const {r,d}=await requestJson("/api/usage",{headers:{Authorization:"Bearer "+token},cache:"no-store",credentials:"omit",signal:ctrl.signal},15000);if(!r.ok)throw Error(typeof d.error==="string"?d.error:"Gagal memuat statistik.");if(inflight!==ctrl)return;usage=normalizeUsage(d);render(usage);$("auth-panel").hidden=true;$("stats").hidden=false;$("updated").textContent="Diperbarui "+time(Date.now());feedback.textContent="";}
- catch(err){if(inflight!==ctrl)return;if(initial)token="";if(!initial&&/unauthorized|token tidak valid/i.test(err.message||"")){lock();$("status").textContent="Sesi tidak valid. Buka kembali dengan token admin.";return;}feedback.textContent=err.name==="TimeoutError"?"Permintaan timeout. Coba lagi.":err.message||"Gagal memuat statistik.";}
- finally{if(inflight===ctrl){inflight=null;$("unlock").disabled=false;$("refresh").disabled=false;}}
+async function load(){if(busy)return;busy=true;$("refresh").disabled=true;try{const {r,d}=await requestJson("/api/monitor",{},12000);if(!r.ok||!valid(d))throw Error(d?.error||"Format monitoring tidak valid.");usage=d;render(d);$("stats").hidden=false;$("public-status").textContent="Pembaruan otomatis setiap 15 detik saat halaman terbuka.";$("updated").textContent="Diperbarui "+time(Date.now());$("load-status").textContent="";}catch(e){$("public-status").textContent=(usage?"Data terakhir ditampilkan · ":"")+(e.message||"Monitoring tidak tersedia.");$("live-time").textContent="Data tidak tersedia";}finally{busy=false;$("refresh").disabled=false;}}
+if($("topology-canvas")){
+ $("relay-url").value=location.origin;
+ for(const b of document.querySelectorAll("[data-copy-value]"))b.addEventListener("click",async()=>{const i=$(b.dataset.copyValue),value=i.value.trim();if(!value){$("copy-status").textContent="Tempel URL dari RuStudio terlebih dahulu.";return;}if(i.id==="mcp-url"){try{const u=new URL(value);if(u.origin!==location.origin||!/^\/(?:api\/)?mcp\/rs_[A-Za-z0-9]+$/.test(u.pathname)||u.search||u.hash||u.username||u.password)throw Error();}catch{$("copy-status").textContent="Gunakan Permanent MCP URL dari relay ini.";return;}}try{await navigator.clipboard.writeText(value);$("copy-status").textContent="URL tersalin.";}catch{$("copy-status").textContent="Clipboard tidak tersedia; salin manual.";}});
+ $("refresh").addEventListener("click",load);$("search").addEventListener("input",renderTable);renderWorkflow(null);load();setInterval(()=>{if(!document.hidden)load();},15000);document.addEventListener("visibilitychange",()=>{if(!document.hidden){load();checkHealth();}});window.addEventListener("pagehide",()=>{$("mcp-url").value="";});
 }
-if($("auth")){$("auth").addEventListener("submit",e=>{e.preventDefault();if(inflight)return;token=$("token").value.trim();$("token").value="";load();});$("search").addEventListener("input",renderTable);$("refresh").addEventListener("click",load);$("lock").addEventListener("click",lock);window.addEventListener("pagehide",lock);setInterval(()=>{if(token&&usage&&!document.hidden&&!inflight)load();},60000);}
 checkHealth();

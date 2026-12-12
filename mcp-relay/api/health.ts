@@ -1,6 +1,5 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { GATEWAY_VERSION } from "../lib/gateway";
-import { adminConfigured } from "../lib/control";
 import {
   checkStorageHealth,
   getStorageBackend,
@@ -35,7 +34,7 @@ export default async function handler(
       version: GATEWAY_VERSION,
       smartTools: process.env.RELAY_SMART_TOOLS !== "false",
     projectMemory: isUsingTurso() && process.env.RELAY_PROJECT_MEMORY !== "false",
-    usageEnabled: adminConfigured() && process.env.RELAY_USAGE_ENABLED === "true",
+    usageEnabled: process.env.RELAY_USAGE_ENABLED === "true",
       tursoConfigured: isUsingTurso(),
       upstashConfigured: isUsingUpstash(),
     });
@@ -49,7 +48,7 @@ export default async function handler(
     version: GATEWAY_VERSION,
     smartTools: process.env.RELAY_SMART_TOOLS !== "false",
     projectMemory: isUsingTurso() && process.env.RELAY_PROJECT_MEMORY !== "false",
-    usageEnabled: adminConfigured() && process.env.RELAY_USAGE_ENABLED === "true",
+    usageEnabled: process.env.RELAY_USAGE_ENABLED === "true",
     tursoConfigured: isUsingTurso(),
     upstashConfigured: isUsingUpstash(),
     ...(health.error ? { error: health.error } : {}),
