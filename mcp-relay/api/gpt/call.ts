@@ -1,4 +1,5 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
+import { scheduleUsage } from "../../lib/telemetry";
 import { readSseRpc, type JsonRpcResponse } from "../../lib/reliability";
 import {
   type TunnelRecord,
@@ -99,6 +100,7 @@ export default async function handler(
   req: VercelRequest,
   res: VercelResponse
 ): Promise<void> {
+  const started=Date.now();
   setCorsHeaders(res);
 
   if (req.method === "OPTIONS") {
@@ -329,5 +331,7 @@ export default async function handler(
       ok: false,
       error: `Could not reach your Rustudio device (${detail}). Toggle MCP OFF and ON in Rustudio to reconnect.`,
     });
+  } finally {
+    scheduleUsage(req,res,keyCheck.key,started,inferredAction==="call_tool","ChatGPT");
   }
 }

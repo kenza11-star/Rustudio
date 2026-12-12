@@ -64,7 +64,7 @@ export function invalidateCachedTunnel(key: string): void {
   readCache.delete(key);
 }
 
-function getTursoConfig(): { url: string; token: string } | null {
+export function getTursoConfig(): { url: string; token: string } | null {
   const rawUrl = (
     process.env.TURSO_DATABASE_URL ||
     process.env.TURSO_URL ||

@@ -1,6 +1,11 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { canReplayRpc } from "../../lib/reliability";
-import { appendGatewayTools, isGatewayTool, isObject, parseRpc, runGatewayTool } from "../../lib/gateway";
+import { appendGatewayTools, isGatewayTool, isNoteTool, isObject, parseRpc, runGatewayTool } from "../../lib/gateway";
+import { SchemaCache,digest } from "../../lib/control";
+import { projectNote } from "../../lib/project";
+import { scheduleUsage } from "../../lib/telemetry";
+import { isUsingTurso } from "../../lib/store";
+const schemas=new SchemaCache();
 import {
   type TunnelRecord,
   getTunnel,
@@ -113,6 +118,7 @@ export default async function handler(
   req: VercelRequest,
   res: VercelResponse
 ): Promise<void> {
+  const started=Date.now();
   setCorsHeaders(res);
 
   if (req.method === "OPTIONS") {
@@ -185,6 +191,8 @@ export default async function handler(
   }
 
   const controller = new AbortController();
+  const persistent=isUsingTurso() && process.env.RELAY_PROJECT_MEMORY !== "false";
+  const scope=(rec:TunnelRecord)=>{const sid=getHeaderValue(req.headers["mcp-session-id"]);return sid&&!req.headers.authorization?digest(keyCheck.key,rec.tunnelUrl,rec.token??"",sid):undefined;};
   const timeoutHandle = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
   const onResClose = () => {
     if (!res.writableEnded) {
@@ -230,7 +238,24 @@ export default async function handler(
       };
       try {
         if (rpc.params.arguments !== undefined && !isObject(rpc.params.arguments)) throw new Error("arguments must be an object.");
-        const result = await runGatewayTool(rpc.params.name, (rpc.params.arguments as Record<string, unknown> | undefined) ?? {}, invoke);
+        const args=(rpc.params.arguments as Record<string,unknown>|undefined)??{};
+        let result:Record<string,unknown>;
+        if(isNoteTool(rpc.params.name)){
+          if(!persistent)throw new Error("Persistent memory disabled or Turso unavailable.");
+          const native=await invoke("tools/call",{name:"session_info",arguments:{}});
+          if(native.isError===true)throw new Error("Native session_info not permitted.");
+          const value=await projectNote(keyCheck.key,args,rpc.params.name==="gateway_project_note_set");
+          result={content:[{type:"text",text:JSON.stringify(value)}],isError:false};
+        }else{
+          const cacheScope=scope(record!);
+          result=await runGatewayTool(rpc.params.name,args,async(method,params)=>{
+            if(method==="tools/list"&&cacheScope){
+              const hit=schemas.get(cacheScope);if(hit)return hit;
+              const fresh=await invoke(method,params);schemas.set(cacheScope,fresh);return fresh;
+            }
+            return invoke(method,params);
+          });
+        }
         res.status(200).json({ jsonrpc: "2.0", id: rpc.id, result });
       } catch (err) {
         if (!res.destroyed && !res.writableEnded) res.status(200).json({ jsonrpc: "2.0", id: rpc.id, result: { isError: true, content: [{ type: "text", text: err instanceof Error ? err.message : "Gateway request failed." }] } });
@@ -321,7 +346,9 @@ export default async function handler(
       let body = raw;
       try {
         const original: unknown = JSON.parse(raw);
-        const extended = appendGatewayTools(original, rpc.id);
+        const cacheScope=scope(record);
+        if(cacheScope&&isObject(original)&&original.id===rpc.id&&isObject(original.result))schemas.set(cacheScope,original.result);
+        const extended = appendGatewayTools(original, rpc.id, persistent);
         if (extended !== original) body = JSON.stringify(extended);
       } catch { /* preserve native response if it cannot be parsed */ }
       res.status(upstream.status).end(body);
@@ -365,5 +392,7 @@ export default async function handler(
   } finally {
     clearTimeout(timeoutHandle);
     res.off("close", onResClose);
+    const info=rpc?.method==="initialize"&&isObject(rpc.params.clientInfo)?rpc.params.clientInfo.name:undefined;
+    scheduleUsage(req,res,keyCheck.key,started,rpc?.method==="tools/call",info);
   }
 }

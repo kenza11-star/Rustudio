@@ -1,13 +1,21 @@
 import { createHash } from "node:crypto";
+import { shouldPauseBatch } from "./control";
 
 type Obj = Record<string, unknown>;
 type RpcId = string | number;
-export const GATEWAY_VERSION = "1.2.0";
+export const GATEWAY_VERSION = "1.3.0";
 const FIND = "gateway_find_tools";
 const BATCH = "gateway_read_batch";
+const MEMORY_GET = "gateway_project_note_get";
+const MEMORY_SET = "gateway_project_note_set";
 const READ = new Set(["session_info", "get_tree", "get_properties", "get_source", "grep_scripts", "read_output", "get_selection", "get_camera", "list_scripts", "file_sync_status", "file_sync_diff", "team_create_status"]);
 export const isObject = (x: unknown): x is Obj => x !== null && typeof x === "object" && !Array.isArray(x);
 const readOnly = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
+const noteProperties={projectId:{type:"string",description:"Stable project identifier; use cloud place ID or a consistent local project ID."},kind:{type:"string",enum:["memory","checkpoint"]}};
+export const noteTools=[
+ {name:MEMORY_GET,description:"Read the latest persistent project summary or progress checkpoint. Verify the actual place before resuming.",annotations:readOnly,inputSchema:{type:"object",properties:noteProperties,required:["projectId","kind"],additionalProperties:false}},
+ {name:MEMORY_SET,description:"Explicitly store a short project summary or checkpoint (not code, credentials or a map backup). Native save is separate.",annotations:{readOnlyHint:false,destructiveHint:false,openWorldHint:false},inputSchema:{type:"object",properties:{...noteProperties,note:{type:"string",maxLength:3000}},required:["projectId","kind","note"],additionalProperties:false}}
+];
 export const gatewayTools = [
   { name: FIND, description: "Find relevant native RuStudio tools and their exact schemas by name or keywords. Use instead of repeatedly reading the entire tool catalog. All original tools remain available.", annotations: readOnly,
     inputSchema: { type: "object", properties: { query: { type: "string", description: "Tool name or keywords, e.g. bulk set property" }, limit: { type: "integer", minimum: 1, maximum: 30, default: 8 }, offset: { type: "integer", minimum: 0, default: 0 }, namesOnly: { type: "boolean", default: false } }, required: ["query"], additionalProperties: false } },
@@ -23,12 +31,12 @@ export function parseRpc(raw?: Uint8Array): { id: RpcId; method: string; params:
     return { id: x.id, method: x.method, params: isObject(x.params) ? x.params : {} };
   } catch { return null; }
 }
-export function appendGatewayTools(value: unknown, id: RpcId): unknown {
+export function appendGatewayTools(value: unknown, id: RpcId, persistent = false): unknown {
   if (!isObject(value) || value.jsonrpc !== "2.0" || value.id !== id || !isObject(value.result) || !Array.isArray(value.result.tools) || value.result.nextCursor || value.error) return value;
   const native = value.result.tools;
   const names = new Set(native.filter(isObject).map(t => t.name));
   // A future upstream may implement these names itself; never shadow it in the list.
-  return { ...value, result: { ...value.result, tools: [...native, ...gatewayTools.filter(t => !names.has(t.name))] } };
+  return { ...value, result: { ...value.result, tools: [...native, ...[...gatewayTools,...(persistent?noteTools:[])].filter(t => !names.has(t.name))] } };
 }
 
 function boundedInt(x: unknown, fallback: number, min: number, max: number): number {
@@ -74,8 +82,10 @@ export function fingerprint(call: ReadCall, result: Obj): string {
 export async function executeReadBatch(calls: ReadCall[], invoke: (name: string, args: Obj) => Promise<Obj>): Promise<Obj> {
   const results: Obj[] = [];
   let failed = false;
+  const started=Date.now(); let bytes=0; let paused=false;
   // No concurrency: native editor remains in control of its frame loop and approvals.
   for (const call of calls) {
+    if(shouldPauseBatch(started,bytes,results.length)){paused=true;break;}
     try {
       const result = await invoke(call.name, call.arguments);
       if (result.isError === true) {
@@ -84,14 +94,16 @@ export async function executeReadBatch(calls: ReadCall[], invoke: (name: string,
       }
       const hash = fingerprint(call, result);
       results.push({ name: call.name, status: hash === call.knownHash ? "unchanged" : "ok", hash, ...(hash !== call.knownHash ? { result } : {}) });
+      bytes+=Buffer.byteLength(JSON.stringify(results[results.length-1]));
     } catch (err) {
       results.push({ name: call.name, status: "error", error: err instanceof Error ? err.message : "Native request failed" });
       failed = true; break;
     }
   }
-  return { failed, attempted: results.length, remaining: calls.length - results.length, results };
+  return { failed, attempted: results.length, remaining: calls.length - results.length, results, ...(paused?{paused:true,reason:"Batch budget reached; continue remaining reads separately."}:{}) };
 }
-export function isGatewayTool(name: unknown): boolean { return name === FIND || name === BATCH; }
+export function isNoteTool(name:unknown):boolean{return name===MEMORY_GET||name===MEMORY_SET;}
+export function isGatewayTool(name: unknown): boolean { return name === FIND || name === BATCH || isNoteTool(name); }
 export async function runGatewayTool(name: unknown, args: Obj, invoke: (method: string, params: Obj) => Promise<Obj>): Promise<Obj> {
   if (name === FIND) {
     const catalog = await invoke("tools/list", {});
