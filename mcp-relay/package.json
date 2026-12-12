@@ -1,6 +1,6 @@
 {
   "name": "rustudio-mcp-relay",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "private": true,
   "description": "Zero-credit-card Vercel Serverless MCP Relay & ChatGPT Connect Code bridge for Rustudio Android",
   "scripts": {

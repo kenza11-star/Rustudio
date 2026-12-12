@@ -1,5 +1,6 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { scheduleUsage } from "../../lib/telemetry";
+import {SKILL_TOOL,addSkillTool,runSkill} from "../../lib/skills";
 import { remainingBudget,isTunnelHtml,reportTransport,type Phase } from "../../lib/transport";
 import { readSseRpc, type JsonRpcResponse } from "../../lib/reliability";
 import {
@@ -279,7 +280,7 @@ export default async function handler(
 
       res.status(200).json({
         ok: true,
-        tools: listResp.rpc.result.tools ?? [],
+        tools: Array.isArray(listResp.rpc.result.tools) && process.env.RELAY_SMART_TOOLS !== "false" ? addSkillTool(listResp.rpc.result.tools) : listResp.rpc.result.tools ?? [],
       });
       return;
     }
@@ -287,6 +288,10 @@ export default async function handler(
     const toolName = (body.toolName as string).trim();
     const toolArgs = (body.arguments as Record<string, unknown> | undefined) ?? {};
 
+    if(toolName===SKILL_TOOL&&process.env.RELAY_SMART_TOOLS!=="false"){
+      try{const result=runSkill(toolArgs);res.status(200).json({ok:true,toolName,...result});}catch(err){res.status(200).json({ok:true,toolName,isError:true,content:[{type:"text",text:err instanceof Error?err.message:"Skill lookup failed."}]});}
+      return;
+    }
     const callResp = await sendMcpJsonRpc(
       record.tunnelUrl,
       record.token,

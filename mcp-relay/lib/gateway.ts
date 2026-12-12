@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
 import { shouldPauseBatch } from "./control";
+import {SKILL_TOOL,skillTool,runSkill} from "./skills";
 
 type Obj = Record<string, unknown>;
 type RpcId = string | number;
-export const GATEWAY_VERSION = "1.4.0";
+export const GATEWAY_VERSION = "1.5.0";
 const FIND = "gateway_find_tools";
 const BATCH = "gateway_read_batch";
 const MEMORY_GET = "gateway_project_note_get";
@@ -36,7 +37,7 @@ export function appendGatewayTools(value: unknown, id: RpcId, persistent = false
   const native = value.result.tools;
   const names = new Set(native.filter(isObject).map(t => t.name));
   // A future upstream may implement these names itself; never shadow it in the list.
-  return { ...value, result: { ...value.result, tools: [...native, ...[...gatewayTools,...(persistent?noteTools:[])].filter(t => !names.has(t.name))] } };
+  return { ...value, result: { ...value.result, tools: [...native, ...[...gatewayTools,skillTool,...(persistent?noteTools:[])].filter(t => !names.has(t.name))] } };
 }
 
 function boundedInt(x: unknown, fallback: number, min: number, max: number): number {
@@ -103,8 +104,9 @@ export async function executeReadBatch(calls: ReadCall[], invoke: (name: string,
   return { failed, attempted: results.length, remaining: calls.length - results.length, results, ...(paused?{paused:true,reason:"Batch budget reached; continue remaining reads separately."}:{}) };
 }
 export function isNoteTool(name:unknown):boolean{return name===MEMORY_GET||name===MEMORY_SET;}
-export function isGatewayTool(name: unknown): boolean { return name === FIND || name === BATCH || isNoteTool(name); }
+export function isGatewayTool(name: unknown): boolean { return name === FIND || name === BATCH || name === SKILL_TOOL || isNoteTool(name); }
 export async function runGatewayTool(name: unknown, args: Obj, invoke: (method: string, params: Obj) => Promise<Obj>): Promise<Obj> {
+  if(name===SKILL_TOOL)return runSkill(args);
   if (name === FIND) {
     const catalog = await invoke("tools/list", {});
     if (!Array.isArray(catalog.tools) || catalog.nextCursor) throw new Error("Native catalog is paginated or unavailable; use native tools/list.");

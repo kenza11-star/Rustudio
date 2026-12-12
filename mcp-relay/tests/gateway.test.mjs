@@ -6,7 +6,7 @@ test('all native tools and schemas stay identical; gateway tools are additive', 
   const rpc = { jsonrpc: '2.0', id: 'test', result: { tools: native, extension: true } };
   const out = appendGatewayTools(rpc, 'test');
   assert.deepEqual(out.result.tools.slice(0, native.length), native);
-  assert.equal(out.result.tools.length, native.length + 2);
+  assert.equal(out.result.tools.length, native.length + 3);
   assert.equal(out.result.extension, true);
   assert.equal(appendGatewayTools(rpc, 'different'), rpc);
   const page = { ...rpc, result: { ...rpc.result, nextCursor: 'next' } };
