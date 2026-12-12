@@ -78,3 +78,12 @@ Run `npm run typecheck` and `npm test` (Node 22) before deployment. The policy t
 - GPT bridge stops reading SSE once the matching JSON-RPC response arrives, rejects mismatched IDs and bounds SSE buffering. Upstream calls share a 50-second timeout; storage requests have an 8-second timeout.
 - Build runs regression tests and typecheck. No changes to MCP routes, credentials, database schema, or Android app are required. Existing clients may need a fresh MCP session after tunnel rotation.
 - This is a relay reliability update, not offline Studio execution or a crash-recovery backup system.
+
+## Smart gateway tools (1.2.0)
+
+Existing direct MCP URL and native tool schemas remain unchanged. On successful native JSON tools/list responses, two additive tools are advertised:
+
+- gateway_find_tools: search the live native catalog and return exact matching schemas, with optional namesOnly, limit and offset. This is opt-in discovery; client initial catalog size is not reduced.
+- gateway_read_batch: group up to 12 read-only native calls (tree, properties, sources, output, etc.) sequentially. Native permissions and session are preserved. Stops on first failure and includes remaining count. Full results by default. Pass knownHash from an earlier call with identical arguments to omit only an identical successful result. Hashes are not a persistence or save guarantee. No write, publish, file export or arbitrary Luau through this wrapper; native edit tools and bulk operations remain available separately.
+
+Both features are on by default; optional RELAY_SMART_TOOLS=false disables the extensions without changing the URL. A client that cached the previous catalog may need to refresh tools or reconnect. The custom GPT action bridge and upstream SSE catalog responses are unchanged. Health endpoint reports version and smartTools. No new runtime dependency, DB schema or credentials. The batch still makes one native request per read operation, so token/latency gains vary by workload; the 55s relay time budget still applies.

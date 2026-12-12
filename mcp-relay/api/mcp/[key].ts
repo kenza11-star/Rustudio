@@ -1,5 +1,6 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { canReplayRpc } from "../../lib/reliability";
+import { appendGatewayTools, isGatewayTool, isObject, parseRpc, runGatewayTool } from "../../lib/gateway";
 import {
   type TunnelRecord,
   getTunnel,
@@ -151,6 +152,8 @@ export default async function handler(
 
   const rawBody = await readRawBody(req);
   const rpcId = extractJsonRpcId(rawBody);
+  const rpc = req.method === "POST" ? parseRpc(rawBody) : null;
+  const smart = process.env.RELAY_SMART_TOOLS !== "false";
 
   let record: TunnelRecord | null;
   try {
@@ -202,6 +205,38 @@ export default async function handler(
   };
 
   try {
+    if (smart && rpc?.method === "tools/call" && isGatewayTool(rpc.params.name)) {
+      // Delegate each operation to the same authenticated native MCP session.
+      // Never create a second session or bypass tool-group permissions.
+      let sequence = 0;
+      const invoke = async (method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> => {
+        const id = "gateway:" + String(rpc.id) + ":" + (++sequence);
+        const headers = buildUpstreamHeaders(req, record!);
+        headers.set("content-type", "application/json");
+        headers.set("accept", "application/json");
+        const response = await fetch(buildUpstreamUrl(record!.tunnelUrl, req), {
+          method: "POST", headers, redirect: "error", signal: controller.signal,
+          body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
+        });
+        if (!response.ok) {
+          void response.body?.cancel().catch(() => undefined);
+          throw new Error("Native MCP HTTP " + response.status + ". Reconnect if needed.");
+        }
+        const value: unknown = await response.json();
+        if (!isObject(value) || value.jsonrpc !== "2.0" || value.id !== id) throw new Error("Invalid native MCP response.");
+        if (isObject(value.error)) throw new Error(typeof value.error.message === "string" ? value.error.message : "Native RPC error.");
+        if (!isObject(value.result)) throw new Error("Native MCP result missing.");
+        return value.result;
+      };
+      try {
+        if (rpc.params.arguments !== undefined && !isObject(rpc.params.arguments)) throw new Error("arguments must be an object.");
+        const result = await runGatewayTool(rpc.params.name, (rpc.params.arguments as Record<string, unknown> | undefined) ?? {}, invoke);
+        res.status(200).json({ jsonrpc: "2.0", id: rpc.id, result });
+      } catch (err) {
+        if (!res.destroyed && !res.writableEnded) res.status(200).json({ jsonrpc: "2.0", id: rpc.id, result: { isError: true, content: [{ type: "text", text: err instanceof Error ? err.message : "Gateway request failed." }] } });
+      }
+      return;
+    }
     let upstream: Response | null = null;
     let firstErr: unknown = null;
     try {
@@ -279,6 +314,18 @@ export default async function handler(
       res.setHeader("X-Accel-Buffering", "no");
     } else if (cacheControl) {
       res.setHeader("Cache-Control", cacheControl);
+    }
+
+    if (smart && rpc?.method === "tools/list" && upstream.ok && contentType?.toLowerCase().includes("application/json")) {
+      const raw = await upstream.text();
+      let body = raw;
+      try {
+        const original: unknown = JSON.parse(raw);
+        const extended = appendGatewayTools(original, rpc.id);
+        if (extended !== original) body = JSON.stringify(extended);
+      } catch { /* preserve native response if it cannot be parsed */ }
+      res.status(upstream.status).end(body);
+      return;
     }
 
     res.status(upstream.status);

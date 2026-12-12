@@ -1,4 +1,5 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
+import { GATEWAY_VERSION } from "../lib/gateway";
 import {
   checkStorageHealth,
   getStorageBackend,
@@ -30,6 +31,8 @@ export default async function handler(
     res.status(storage === "unconfigured" ? 503 : 200).json({
       ok: storage !== "unconfigured",
       storage,
+      version: GATEWAY_VERSION,
+      smartTools: process.env.RELAY_SMART_TOOLS !== "false",
       tursoConfigured: isUsingTurso(),
       upstashConfigured: isUsingUpstash(),
     });
@@ -40,6 +43,8 @@ export default async function handler(
   res.status(health.ok ? 200 : 503).json({
     ok: health.ok,
     storage: health.backend,
+    version: GATEWAY_VERSION,
+    smartTools: process.env.RELAY_SMART_TOOLS !== "false",
     tursoConfigured: isUsingTurso(),
     upstashConfigured: isUsingUpstash(),
     ...(health.error ? { error: health.error } : {}),
