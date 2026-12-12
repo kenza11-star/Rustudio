@@ -1,13 +1,14 @@
-import {normalizeUsage,dailySeries,groupClients,filterRows} from "./dashboard-data.mjs";
+import {normalizeUsage,dailySeries,groupClients,filterRows} from "./dashboard-data.mjs?v=4";
 const $=id=>document.getElementById(id);
 const el=(tag,text,cls)=>{const x=document.createElement(tag);if(text!==undefined)x.textContent=String(text);if(cls)x.className=cls;return x};
 const fmt=n=>new Intl.NumberFormat("id-ID",{maximumFractionDigits:0}).format(n);
 const time=n=>new Date(n).toLocaleString("id-ID",{dateStyle:"medium",timeStyle:"short"});
+async function requestJson(url,options={},timeout=12000){const c=new AbortController();const outer=options.signal;const abort=()=>c.abort();if(outer?.aborted)c.abort();else outer?.addEventListener("abort",abort,{once:true});let expired=false;const timer=setTimeout(()=>{expired=true;c.abort()},timeout);try{const r=await fetch(url,{...options,signal:c.signal});const d=await r.json();return {r,d};}catch(e){if(expired)throw Error("Permintaan timeout.");throw e;}finally{clearTimeout(timer);outer?.removeEventListener("abort",abort);}}
 let healthBusy=false;
 async function checkHealth(){
  if(healthBusy)return;healthBusy=true;const b=$("health-refresh");if(b)b.disabled=true;
  const badge=$("relay-status");badge.dataset.state="pending";badge.lastElementChild.textContent="Memeriksa relay";
- try{const r=await fetch("/api/health?probe=1",{cache:"no-store",signal:AbortSignal.timeout(12000)});const h=await r.json();if(typeof h.ok!=="boolean")throw Error("Status tidak valid.");
+ try{const {r,d:h}=await requestJson("/api/health?probe=1",{cache:"no-store"});if(typeof h.ok!=="boolean")throw Error("Status tidak valid.");
  const ok=r.ok&&h.ok===true;badge.dataset.state=ok?"ok":"error";badge.lastElementChild.textContent=ok?"Relay sehat":"Relay bermasalah";$("version").textContent=typeof h.version==="string"?"v"+h.version:"—";
  if($("health-gateway")){$("health-gateway").textContent=ok?"Healthy":"Periksa";$("health-storage").textContent=typeof h.storage==="string"?h.storage.toUpperCase():"—";$("health-tools").textContent=h.smartTools===true?"Aktif":h.smartTools===false?"Nonaktif":"—";$("health-memory").textContent=h.projectMemory===true?"Aktif":h.projectMemory===false?"Nonaktif":"—";$("health-message").textContent=ok?"Gateway dan penyimpanan merespons uji health.":"Uji health tidak berhasil."; $("health-time").textContent="Diperiksa "+time(Date.now());$("usage-state").textContent=h.usageEnabled===true?"AKTIF":"NONAKTIF";}
  if($("auth-info"))$("auth-info").textContent=h.usageEnabled===true?"Monitoring aktif. Gunakan token admin yang sudah dikonfigurasi.":"Monitoring belum diaktifkan atau konfigurasi belum lengkap.";
@@ -39,7 +40,7 @@ function render(d){
 function lock(){if(inflight)inflight.abort();inflight=null;token="";usage=null;$("stats").hidden=true;$("auth-panel").hidden=false;$("token").value="";$("search").value="";for(const id of ["metrics","chart","chart-labels","clients","rows"])$(id).replaceChildren();$("chart-detail").textContent="";$("row-count").textContent="—";$("updated").textContent="";$("status").textContent="";$("load-status").textContent="";$("unlock").disabled=false;$("refresh").disabled=false;$("token").focus();}
 async function load(){
  if(!token||inflight)return;const ctrl=new AbortController();inflight=ctrl;const initial=!usage,feedback=$(initial?"status":"load-status");feedback.textContent="Memuat statistik…";$("unlock").disabled=true;$("refresh").disabled=true;
- try{const r=await fetch("/api/usage",{headers:{Authorization:"Bearer "+token},cache:"no-store",credentials:"omit",signal:AbortSignal.any([ctrl.signal,AbortSignal.timeout(15000)])});const d=await r.json();if(!r.ok)throw Error(typeof d.error==="string"?d.error:"Gagal memuat statistik.");if(inflight!==ctrl)return;usage=normalizeUsage(d);render(usage);$("auth-panel").hidden=true;$("stats").hidden=false;$("updated").textContent="Diperbarui "+time(Date.now());feedback.textContent="";}
+ try{const {r,d}=await requestJson("/api/usage",{headers:{Authorization:"Bearer "+token},cache:"no-store",credentials:"omit",signal:ctrl.signal},15000);if(!r.ok)throw Error(typeof d.error==="string"?d.error:"Gagal memuat statistik.");if(inflight!==ctrl)return;usage=normalizeUsage(d);render(usage);$("auth-panel").hidden=true;$("stats").hidden=false;$("updated").textContent="Diperbarui "+time(Date.now());feedback.textContent="";}
  catch(err){if(inflight!==ctrl)return;if(initial)token="";feedback.textContent=err.name==="TimeoutError"?"Permintaan timeout. Coba lagi.":err.message||"Gagal memuat statistik.";}
  finally{if(inflight===ctrl){inflight=null;$("unlock").disabled=false;$("refresh").disabled=false;}}
 }
